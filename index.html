@@ -157,6 +157,7 @@ button,input,select{font-family:inherit}
 .prep-svg{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
 .corner-handle{position:absolute;width:26px;height:26px;border-radius:50%;background:rgba(29,158,117,.22);border:2px solid var(--acc);transform:translate(-50%,-50%);cursor:grab;pointer-events:all;touch-action:none;z-index:10}
 .corner-handle::before{content:'';position:absolute;top:50%;left:50%;width:56px;height:56px;transform:translate(-50%,-50%);border-radius:50%}
+.corner-handle.snapped{background:rgba(29,158,117,.55);box-shadow:0 0 0 4px rgba(29,158,117,.25)}
 .corner-handle:active{cursor:grabbing;background:rgba(29,158,117,.35)}
 .corner-handle::after{content:'';position:absolute;top:50%;left:50%;width:4px;height:4px;border-radius:50%;background:var(--acc);transform:translate(-50%,-50%)}
 
@@ -169,7 +170,7 @@ button,input,select{font-family:inherit}
 .crop-mask{position:absolute;background:rgba(0,0,0,.5);pointer-events:none;z-index:3}
 
 /* ── Loupe (lupa estilo ultrassom) ── */
-#loupe{position:fixed;width:128px;height:128px;border-radius:50%;border:2px solid var(--acc);box-shadow:0 4px 20px rgba(0,0,0,.4);overflow:hidden;pointer-events:none;z-index:2000;display:none;background:#000}
+#loupe{position:fixed;width:150px;height:150px;border-radius:50%;border:2px solid var(--acc);box-shadow:0 4px 20px rgba(0,0,0,.4);overflow:hidden;pointer-events:none;z-index:2000;display:none;background:#000}
 #loupe canvas{position:absolute;top:0;left:0;width:100%;height:100%}
 #loupeCross{position:absolute;top:50%;left:50%;width:44px;height:44px;transform:translate(-50%,-50%);pointer-events:none}
 #loupeCross::before{content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(29,158,117,.9);transform:translateX(-50%)}
@@ -332,8 +333,9 @@ button,input,select{font-family:inherit}
         <button class="chip-btn" onclick="prepAutoDetect()">↺ auto-detectar</button>
         <button class="chip-btn" onclick="prepResetQuad()">▢ retângulo cheio</button>
         <button class="chip-btn" onclick="backToCrop()">✂ reaparar</button>
+        <button class="chip-btn on" id="snapChip" onclick="togglePrepSnap()">🧲 ímã ligado</button>
       </div>
-      <div style="font-size:10px;color:var(--mut);margin-top:6px">auto ancora na linha de controle (C). Ajuste os cantos com a lupa se necessário.</div>
+      <div style="font-size:10px;color:var(--mut);margin-top:6px">auto ancora na linha de controle (C). Os cantos são atraídos pelo alinhamento dos vizinhos; a lupa mostra as guias e o desvio em px.</div>
     </div>
     <div class="sb-sec">
       <span class="lbl">Rotação fina</span>
@@ -1055,6 +1057,55 @@ function prepUpdatePolygon(){
   else prepRenderOverlay();
 }
 
+// ── Ímã de alinhamento ────────────────────────────────────────────
+// Ordem do quad: 0=sup-esq, 1=sup-dir, 2=inf-dir, 3=inf-esq.
+// h = vizinho que compartilha a borda horizontal (alinha Y)
+// v = vizinho que compartilha a borda vertical   (alinha X)
+const PREP_NB=[{h:1,v:3},{h:0,v:2},{h:3,v:1},{h:2,v:0}];
+const PREP_SNAP_PX=9;          // raio de captura, em px de TELA
+let prepSnapOn=true, prepSnapState={h:false,v:false};
+
+function togglePrepSnap(){
+  prepSnapOn=!prepSnapOn;
+  const c=$('snapChip');
+  c.classList.toggle('on',prepSnapOn);
+  c.textContent=prepSnapOn?'🧲 ímã ligado':'🧲 ímã desligado';
+}
+
+// Aplica o ímã ao ponto (nx,ny) do canto idx. scale = px de canvas por px de tela.
+// Histerese: depois de grudar, só solta a 1,6× o raio — evita "tremer" na fronteira.
+function prepApplySnap(idx,nx,ny,scale){
+  const nb=PREP_NB[idx], st={h:false,v:false};
+  if(prepSnapOn){
+    const thrH=PREP_SNAP_PX*scale*(prepSnapState.h?1.6:1);
+    const thrV=PREP_SNAP_PX*scale*(prepSnapState.v?1.6:1);
+    const hy=prepQuad[nb.h][1], vx=prepQuad[nb.v][0];
+    if(Math.abs(ny-hy)<thrH){ ny=hy; st.h=true; }
+    if(Math.abs(nx-vx)<thrV){ nx=vx; st.v=true; }
+  }
+  // feedback tátil ao entrar no ímã (Android; no iOS é ignorado sem erro)
+  if((st.h&&!prepSnapState.h)||(st.v&&!prepSnapState.v)){
+    try{ navigator.vibrate&&navigator.vibrate(8); }catch(_){}
+  }
+  prepSnapState=st;
+  return [nx,ny];
+}
+
+// Guias no overlay principal durante o arraste (tracejada = vizinho; sólida = grudado)
+function prepDrawSnapGuides(){
+  const svg=$('prepSvg'), c=prepBaseCanvas; if(!svg||!c)return;
+  let g=svg.querySelector('#snapG');
+  if(!g){ g=document.createElementNS('http://www.w3.org/2000/svg','g'); g.setAttribute('id','snapG'); svg.appendChild(g); }
+  if(prepDragIdx<0){ g.innerHTML=''; return; }
+  const w=c.width,h=c.height,nb=PREP_NB[prepDragIdx];
+  const sw=Math.max(1.2,w/450), dash=`${w/80},${w/120}`;
+  const hy=prepQuad[nb.h][1], vx=prepQuad[nb.v][0];
+  const col=on=>on?'#1D9E75':'#e08a00';
+  g.innerHTML=
+    `<line x1="0" y1="${hy}" x2="${w}" y2="${hy}" stroke="${col(prepSnapState.h)}" stroke-width="${prepSnapState.h?sw*1.6:sw}" ${prepSnapState.h?'':`stroke-dasharray="${dash}"`} opacity=".85"/>`+
+    `<line x1="${vx}" y1="0" x2="${vx}" y2="${h}" stroke="${col(prepSnapState.v)}" stroke-width="${prepSnapState.v?sw*1.6:sw}" ${prepSnapState.v?'':`stroke-dasharray="${dash}"`} opacity=".85"/>`;
+}
+
 let prepDragBound=false, prepDragOffX=0, prepDragOffY=0, prepPreviewRAF=0;
 function setupPrepDrag(){
   const stage=$('prepStage');
@@ -1073,6 +1124,7 @@ function setupPrepDrag(){
     const [cx,cy]=toCanvas(e.clientX,e.clientY);
     prepDragOffX=prepQuad[prepDragIdx][0]-cx;
     prepDragOffY=prepQuad[prepDragIdx][1]-cy;
+    prepSnapState={h:false,v:false};
     // Captura o ponteiro: todos os eventos vêm para cá mesmo saindo do handle
     if(t.setPointerCapture && e.pointerId!=null){ try{ t.setPointerCapture(e.pointerId); }catch(_){} }
     showLoupe(e.clientX,e.clientY, prepQuad[prepDragIdx][0], prepQuad[prepDragIdx][1]);
@@ -1082,12 +1134,17 @@ function setupPrepDrag(){
     if(prepDragIdx<0)return;
     const [cx,cy]=toCanvas(e.clientX,e.clientY);
     const w=prepBaseCanvas.width,h=prepBaseCanvas.height;
-    const nx=Math.max(0,Math.min(w,cx+prepDragOffX));
-    const ny=Math.max(0,Math.min(h,cy+prepDragOffY));
+    let nx=Math.max(0,Math.min(w,cx+prepDragOffX));
+    let ny=Math.max(0,Math.min(h,cy+prepDragOffY));
+    const scale=w/$('prepCanvas').getBoundingClientRect().width;
+    [nx,ny]=prepApplySnap(prepDragIdx,nx,ny,scale);
     prepQuad[prepDragIdx]=[nx,ny];
     // Atualização barata durante o arraste: só polígono + posição dos handles.
     prepUpdatePolygon();
     prepPositionHandles();
+    prepDrawSnapGuides();
+    const hEl=prepHandleEls[prepDragIdx];
+    if(hEl) hEl.classList.toggle('snapped',prepSnapState.h||prepSnapState.v);
     showLoupe(e.clientX,e.clientY,nx,ny);
     // A prévia do strip retificado (cara) é adiada via rAF — throttle.
     if(!prepPreviewRAF){
@@ -1097,7 +1154,11 @@ function setupPrepDrag(){
   };
   const up=e=>{
     if(prepDragIdx<0)return;
+    const hEl=prepHandleEls[prepDragIdx];
+    if(hEl) hEl.classList.remove('snapped');
     prepDragIdx=-1; hideLoupe();
+    prepSnapState={h:false,v:false};
+    prepDrawSnapGuides();
     prepUpdatePreview();
   };
   // Pointer Events cobrem touch + mouse + caneta de forma unificada e são mais
@@ -1398,6 +1459,7 @@ function showLoupe(clientX, clientY, canvasX, canvasY){
   ctx.imageSmoothingEnabled=false;
   ctx.fillStyle='#000'; ctx.fillRect(0,0,D,D);
   ctx.drawImage(src, canvasX-half, canvasY-half, half*2, half*2, 0,0,D,D);
+  if(prepDragIdx>=0) drawLoupeGuides(ctx,D,half,canvasX,canvasY);
   // posiciona a lupa acima-esquerda do dedo (offset para não ficar sob ele)
   const off=90;
   let lx=clientX-64, ly=clientY-off-128;
@@ -1405,6 +1467,45 @@ function showLoupe(clientX, clientY, canvasX, canvasY){
   lx=Math.max(8, Math.min(window.innerWidth-136, lx));
   lp.style.left=lx+'px'; lp.style.top=ly+'px';
   lp.style.display='block';
+}
+// Guias dentro da lupa: bordas até os vizinhos + linhas de alinhamento dos vizinhos.
+// Se o vizinho está fora do campo da lupa, mostra seta na borda com o desvio em px.
+function drawLoupeGuides(ctx,D,half,cx,cy){
+  const k=D/(2*half), ox=cx-half, oy=cy-half;
+  const L=(x,y)=>[(x-ox)*k,(y-oy)*k];
+  const nb=PREP_NB[prepDragIdx], ph=prepQuad[nb.h], pv=prepQuad[nb.v];
+  const me=L(cx,cy);
+  ctx.save();
+  // 1. bordas reais do quad (para alinhar com a borda do strip)
+  ctx.setLineDash([5,4]); ctx.lineWidth=1.5; ctx.strokeStyle='rgba(29,158,117,.95)';
+  [ph,pv].forEach(p=>{const q=L(p[0],p[1]); ctx.beginPath(); ctx.moveTo(me[0],me[1]); ctx.lineTo(q[0],q[1]); ctx.stroke();});
+  // 2. guias de alinhamento dos vizinhos
+  const AMB='#ffb020', GRN='#2fd39b';
+  const gy=(ph[1]-oy)*k, gx=(pv[0]-ox)*k;
+  const dy=Math.round(cy-ph[1]), dx=Math.round(cx-pv[0]);
+  ctx.font='bold 14px -apple-system,system-ui,sans-serif'; ctx.textBaseline='middle'; ctx.textAlign='center';
+  const tag=(t,x,y,col)=>{const w=ctx.measureText(t).width+10;ctx.setLineDash([]);ctx.fillStyle='rgba(0,0,0,.7)';ctx.fillRect(x-w/2,y-10,w,20);ctx.fillStyle=col;ctx.fillText(t,x,y);};
+  // horizontal (Y do vizinho horizontal)
+  if(gy>=0&&gy<=D){
+    ctx.setLineDash(prepSnapState.h?[]:[7,5]); ctx.lineWidth=prepSnapState.h?2.5:1.5;
+    ctx.strokeStyle=prepSnapState.h?GRN:AMB;
+    ctx.beginPath(); ctx.moveTo(0,gy); ctx.lineTo(D,gy); ctx.stroke();
+  } else {
+    tag((gy<0?'▲ ':'▼ ')+Math.abs(dy)+'px', D*0.5, gy<0?20:D-20, AMB);
+  }
+  // vertical (X do vizinho vertical)
+  if(gx>=0&&gx<=D){
+    ctx.setLineDash(prepSnapState.v?[]:[7,5]); ctx.lineWidth=prepSnapState.v?2.5:1.5;
+    ctx.strokeStyle=prepSnapState.v?GRN:AMB;
+    ctx.beginPath(); ctx.moveTo(gx,0); ctx.lineTo(gx,D); ctx.stroke();
+  } else {
+    tag((gx<0?'◀ ':'▶ ')+Math.abs(dx)+'px', gx<0?34:D-34, D*0.5, AMB);
+  }
+  // 3. leitura do desvio (estilo caliper)
+  const ok=prepSnapState.h&&prepSnapState.v;
+  const read=ok?'✓ alinhado':`Δy ${dy>0?'+':''}${dy}  Δx ${dx>0?'+':''}${dx}`;
+  tag(read, D/2, D-48, ok?GRN:'#fff');
+  ctx.restore();
 }
 function hideLoupe(){ const lp=$('loupe'); if(lp)lp.style.display='none'; }
 
