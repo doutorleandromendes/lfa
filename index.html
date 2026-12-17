@@ -302,6 +302,14 @@ button,input,select{font-family:inherit}
         <button class="chip-btn" onclick="cropTight()">⊡ apertar no centro</button>
       </div>
     </div>
+    <div class="sb-sec">
+      <span class="lbl">Girar imagem</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="chip-btn" onclick="rotateImage(-1)">↺ 90°</button>
+        <button class="chip-btn" onclick="rotateImage(1)">↻ 90°</button>
+        <button class="chip-btn" onclick="rotateImage(2)">⟲ 180°</button>
+      </div>
+    </div>
     <div style="flex:1"></div>
     <div class="cta">
       <button class="btn-p" onclick="cropConfirm()">APARAR E CONTINUAR →</button>
@@ -338,6 +346,12 @@ button,input,select{font-family:inherit}
       <div style="font-size:10px;color:var(--mut);margin-top:6px">auto ancora na linha de controle (C). Os cantos são atraídos pelo alinhamento dos vizinhos; a lupa mostra as guias e o desvio em px.</div>
     </div>
     <div class="sb-sec">
+      <span class="lbl">Girar imagem</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+        <button class="chip-btn" onclick="rotateImage(-1)">↺ 90°</button>
+        <button class="chip-btn" onclick="rotateImage(1)">↻ 90°</button>
+        <button class="chip-btn" onclick="rotateImage(2)">⟲ 180°</button>
+      </div>
       <span class="lbl">Rotação fina</span>
       <div class="slider-row">
         <input type="range" id="rotS" min="-15" max="15" step="0.5" value="0" oninput="prepSetRot(this.value)">
@@ -1371,6 +1385,47 @@ function cropInit(img){
 
 function backToCrop(){ if(cropSrcCanvas){ show('crop'); cropRenderEdges(); } }
 function cropReset(){ cropRect={l:0.02,t:0.02,r:0.98,b:0.98}; cropRenderEdges(); }
+// ── Giro em passos de 90° ─────────────────────────────────────────
+// Gira a fonte do recorte e, se já estiver no preparo, também o canvas base,
+// mapeando o retângulo de recorte e os 4 cantos — nada do enquadramento se perde.
+// dir: 1 = horário, -1 = anti-horário, 2 = 180°.
+function rot90Canvas(src,dir){
+  const W=src.width,H=src.height,c=document.createElement('canvas');
+  c.width=H; c.height=W;
+  const x=c.getContext('2d');
+  if(dir>0){ x.translate(H,0); x.rotate(Math.PI/2); }
+  else     { x.translate(0,W); x.rotate(-Math.PI/2); }
+  x.drawImage(src,0,0);
+  return c;
+}
+function rotateImage(dir){
+  if(dir===2){ rotateImage(1); rotateImage(1); return; }
+  // 1. fonte do recorte + retângulo (frações)
+  if(cropSrcCanvas){
+    cropSrcCanvas=rot90Canvas(cropSrcCanvas,dir);
+    const R=cropRect;
+    cropRect = dir>0 ? {l:1-R.b, r:1-R.t, t:R.l, b:R.r}
+                     : {l:R.t,   r:R.b,   t:1-R.r, b:1-R.l};
+    const cd=$('cropCanvas'); cd.width=cropSrcCanvas.width; cd.height=cropSrcCanvas.height;
+    cd.getContext('2d').drawImage(cropSrcCanvas,0,0);
+    $('cropDims').textContent=cropSrcCanvas.width+'×'+cropSrcCanvas.height+'px';
+    cropRenderEdges();
+  }
+  // 2. canvas base do preparo + cantos (mantém 0=sup-esq, 1=sup-dir, 2=inf-dir, 3=inf-esq)
+  if(prepBaseCanvas){
+    const W=prepBaseCanvas.width,H=prepBaseCanvas.height;
+    prepBaseCanvas=rot90Canvas(prepBaseCanvas,dir);
+    if(prepQuad){
+      const m = dir>0 ? ([x,y])=>[H-y,x] : ([x,y])=>[y,W-x];
+      const q=prepQuad.map(m);
+      prepQuad = dir>0 ? [q[3],q[0],q[1],q[2]] : [q[1],q[2],q[3],q[0]];
+    }
+    const disp=$('prepCanvas'); disp.width=prepBaseCanvas.width; disp.height=prepBaseCanvas.height;
+    disp.getContext('2d').drawImage(prepBaseCanvas,0,0);
+    $('prepDims').textContent=prepBaseCanvas.width+'×'+prepBaseCanvas.height+'px (recortado)';
+    prepRenderOverlay(); prepUpdatePreview();
+  }
+}
 function cropTight(){ cropRect={l:0.28,t:0.10,r:0.72,b:0.90}; cropRenderEdges(); }
 
 function cropRenderEdges(){
